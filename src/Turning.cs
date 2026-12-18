@@ -10,8 +10,16 @@ namespace TurretTweaks
     /// </summary>
     internal static class Turning
     {
-        // Vanilla caps turret turns at 0.5 degrees per frame, which is what makes them feel so sluggish.
-        private const float NoTurnCap = 100000f;
+        // Vanilla caps turret turns at 0.5 degrees per frame, which is what makes them feel so sluggish. Removing the
+        // cap entirely means a long frame (the game stalls, mouse movement piles up) turns the turret in one giant
+        // jump, usually straight into an aim limit. So the cap is a turning speed instead, applied over the frame's
+        // real length, with the length itself limited.
+        private const float MaxFrameSeconds = 1f / 30f;
+
+        // A frame this long was a stall. Whatever the mouse did during it is not a real flick, so barely turn.
+        private const float StallSeconds = 0.1f;
+        private const float StallCap = 2f;
+        private const float MinCap = 0.5f;
 
         public static void Install(Harmony harmony)
         {
@@ -59,7 +67,7 @@ namespace TurretTweaks
             try
             {
                 Game.StateSensitivity.SetValue(__instance, Settings.SensitivityMultiplier.Value / Zoom.SensitivityDivisor);
-                Game.RotationSpeedClamp.SetValue(__instance, NoTurnCap);
+                Game.RotationSpeedClamp.SetValue(__instance, TurnCap());
             }
             catch (Exception e)
             {
@@ -67,7 +75,17 @@ namespace TurretTweaks
             }
         }
 
-        // With the speed cap gone it is easy to overshoot an aim limit in one frame, and the game then throws the
+        // Degrees the turret may turn this frame.
+        private static float TurnCap()
+        {
+            float frame = Time.unscaledDeltaTime;
+            if (frame > StallSeconds)
+                return StallCap;
+
+            return Mathf.Max(MinCap, Settings.MaxTurnSpeed.Value * Mathf.Min(frame, MaxFrameSeconds));
+        }
+
+        // With the old cap gone it is easy to overshoot an aim limit in one frame, and the game then throws the
         // whole turn away, so you stop on the other axis too. Clamp each axis ourselves and you slide along the edge.
         public static void ClampRotationPostfix(object __instance, ref Vector3 __result)
         {

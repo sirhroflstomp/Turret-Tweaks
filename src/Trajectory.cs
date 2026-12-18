@@ -21,7 +21,7 @@ namespace TurretTweaks
         // How often the arc is rebuilt, and only when the barrel moved. Recoil keeps the barrel moving while firing,
         // so it backs off then to leave the frame time for the shooting.
         private const float RefreshInterval = 1f / 30f;
-        private const float FiringInterval = 0.1f;
+        private const float FiringInterval = 0.25f;
         private const float FiringWindow = 0.5f;
         private const float IdleRefreshInterval = 0.5f;
 
@@ -55,6 +55,7 @@ namespace TurretTweaks
         private static readonly Gradient Fade = new Gradient();
 
         private static readonly List<Vector3> Points = new List<Vector3>();
+        private static Vector3[] _positions = new Vector3[MaxSteps + 2];
 
         private static LineRenderer _arc;
         private static LineRenderer _ring;
@@ -142,14 +143,18 @@ namespace TurretTweaks
             _builtDirection = barrel;
             _builtStamp = stamp;
 
+            long started = Perf.Start();
+
             // Same aim as the real shot.
             Aim aim = Ballistics.Solve(muzzle, barrel, speed);
             Simulate(muzzle, aim.Direction * speed);
             Stretch(Settings.ArcExaggeration.Value);
 
+            if (_positions.Length < Points.Count)
+                _positions = new Vector3[Points.Count];
+            Points.CopyTo(_positions);
             _arc.positionCount = Points.Count;
-            for (int i = 0; i < Points.Count; i++)
-                _arc.SetPosition(i, Points[i]);
+            _arc.SetPositions(_positions);
             Style(color, opacity, restyle);
             _arc.enabled = true;
 
@@ -158,6 +163,8 @@ namespace TurretTweaks
                 DrawRing(Points[Points.Count - 1], radius);
             else
                 _ring.enabled = false;
+
+            Perf.Stop("arc rebuild", started);
         }
 
         // Eases the overall visibility toward shown or hidden. It's a tint on the shared material, so the arc and the

@@ -42,6 +42,7 @@ namespace TurretTweaks
             if (!Turret.Mounted || !FiredByLocalPlayer(__instance))
                 return false;
 
+            long started = Perf.Start();
             try
             {
                 if (!(__args[Game.ShotDirectionIndex] is Vector3) || Game.ShotPositionIndex < 0 || !(__args[Game.ShotPositionIndex] is Vector3))
@@ -79,6 +80,10 @@ namespace TurretTweaks
             {
                 Plugin.Fail("ShotAlignment.Prepare", e);
                 return false;
+            }
+            finally
+            {
+                Perf.Stop("shot alignment", started);
             }
         }
 

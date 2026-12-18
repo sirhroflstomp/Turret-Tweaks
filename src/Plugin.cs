@@ -6,7 +6,7 @@ using HarmonyLib;
 
 namespace TurretTweaks
 {
-    [BepInPlugin("com.sirhroflstomp.turrettweaks", "sirhroflstomp-TurretTweaks", "1.0.0")]
+    [BepInPlugin("sirhroflstomp-turrettweaks", "sirhroflstomp-TurretTweaks", "1.1.1")]
     public class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -20,7 +20,7 @@ namespace TurretTweaks
             Settings.Bind(Config);
             Game.Resolve();
 
-            var harmony = new Harmony("com.sirhroflstomp.turrettweaks");
+            var harmony = new Harmony("sirhroflstomp-turrettweaks");
             Turret.Install(harmony);
             Turning.Install(harmony);
             AimLimits.Install(harmony);

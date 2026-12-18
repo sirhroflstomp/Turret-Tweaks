@@ -194,7 +194,12 @@ namespace TurretTweaks
             float best = 0f;
             float bestHeight = float.MinValue;
 
-            for (float pitch = -60f * Mathf.Deg2Rad; pitch <= 75f * Mathf.Deg2Rad; pitch += scanStep)
+            // Gravity and drag only ever pull a shot down, so no angle below the straight line to the target can reach
+            // it. Starting the scan there saves around thirty useless flights per solve.
+            float lineAngle = Mathf.Atan2(height, distance);
+            float start = Mathf.Max(-60f * Mathf.Deg2Rad, lineAngle - scanStep);
+
+            for (float pitch = start; pitch <= 75f * Mathf.Deg2Rad; pitch += scanStep)
             {
                 float reached = HeightAt(pitch, flatDirection, speed, distance, floor);
                 if (reached >= height)

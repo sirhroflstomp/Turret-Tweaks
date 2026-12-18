@@ -7,7 +7,7 @@
     <TargetFramework>net471</TargetFramework>
     <AssemblyName>TurretTweaks</AssemblyName>
     <RootNamespace>TurretTweaks</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.1</Version>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <DebugType>none</DebugType>

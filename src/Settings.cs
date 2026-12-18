@@ -6,6 +6,7 @@ namespace TurretTweaks
     internal static class Settings
     {
         public static ConfigEntry<float> SensitivityMultiplier;
+        public static ConfigEntry<float> MaxTurnSpeed;
 
         public static ConfigEntry<float> ExtraLeftRightAngle;
         public static ConfigEntry<float> ExtraUpDownAngle;
@@ -31,6 +32,9 @@ namespace TurretTweaks
         {
             SensitivityMultiplier = Slider(config, "Turning", "SensitivityMultiplier", 1f, 0.1f, 3f,
                 "Mouse sensitivity on a turret compared to walking around. 1 is identical.");
+
+            MaxTurnSpeed = Slider(config, "Turning", "MaxTurnSpeed", 720f, 90f, 3600f,
+                "Fastest the turret can turn, in degrees per second. The game's own cap is far lower; this one only exists to stop a lag spike from turning the turret in one huge jump.");
 
             ExtraLeftRightAngle = Slider(config, "Aim limits", "ExtraLeftRightAngle", 30f, 0f, 90f,
                 "Degrees added to the turret's left and right limits. Takes effect the next time you mount a turret.");

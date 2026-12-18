@@ -31,7 +31,7 @@ Everything is adjustable with sliders in the BepInEx configuration manager (F12 
 
 There is no server component.
 
-If you used a development build of this mod earlier, delete `BepInEx/config/com.sirhroflstomp.turrettweaks.cfg` once so the
+If you used a development build of this mod earlier, delete `BepInEx/config/sirhroflstomp-turrettweaks.cfg` once so the
 new settings are created.
 
 ## Configuration
@@ -39,6 +39,7 @@ new settings are created.
 | Section | Setting | Default | Range | |
 | --- | --- | --- | --- | --- |
 | Turning | SensitivityMultiplier | 1 | 0.1 - 3 | Turret sensitivity compared to normal. 1 is identical. |
+| Turning | MaxTurnSpeed | 720 | 90 - 3600 | Fastest the turret can turn, in degrees per second. Stops a lag spike from whipping the turret into an aim limit. |
 | Arc | ShowArc | on | | Draw the landing arc from the barrel. Hidden while aiming down the sight. |
 | Arc | ArcColor | red | | Colour of the arc and the blast circle. |
 | Arc | ArcOpacity | 0.2 | 0.02 - 1 | How solid the arc is once it has faded in from the barrel. 0.2 is 20% visible. |
