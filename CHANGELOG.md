@@ -1,11 +1,16 @@
 # Changelog
 
-## 1.1.1
+## 2.0.0
 
-- Fixed the turret sometimes snapping all the way to one side. With the turn cap gone, a stalled frame turned the turret by everything the mouse did during the stall. Turning is now capped by speed (new `MaxTurnSpeed` slider, 720 degrees per second by default) and a stalled frame barely turns it at all
-- Cheaper grenade aim: the pitch search starts at the line to the target instead of 60 degrees below it
-- The arc refreshes less often while firing and sets its points in one call
-- Anything in the plugin that takes over 3 ms is written to the log as `[Perf]`, so a stutter can be traced to it or ruled out
+For SPT 5.0. Does not work on SPT 4.1.
+
+- Ported to BepInEx 6, IL2CPP and .NET 10
+- F12 menu in six numbered sections, each with its own on/off switch and settings. Settings from 1.x start at their defaults
+- Choice of field of view or picture-in-picture wheel zoom
+- AGS scope zero correction: the centre of the crosshair is where the grenade will land. It glides between ranges and ignores things briefly crossing the line of fire. It replaces the 1.1.0 aim correction, and grenades fly as the game fires them
+- Less work per frame and while firing
+- The closer view and zoom ease in and out
+- Fixed the turret sometimes snapping to its far left limit
 
 ## 1.1.0
 

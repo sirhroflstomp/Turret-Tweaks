@@ -1,65 +1,67 @@
 using System;
-using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace TurretTweaks
 {
     /// <summary>
-    /// Camera changes while aiming a turret: the closer sight position and the narrower field of view.
+    /// Camera changes while aiming a turret: the closer sight position.
     /// </summary>
     internal static class View
     {
+        // How far the camera moves toward the sight, in meters.
+        private const float SightOffset = 0.05f;
+
         private static Transform _shiftedCamera;
         private static Vector3 _appliedShift;
         private static object _animation;
+        private static float _offset;
 
-        public static void Install(Harmony harmony)
+        public static void Install()
         {
             if (Game.StationaryCamera != null && Game.HandsContainer != null &&
                 Game.CameraTransform != null && Game.IsAiming != null)
             {
-                harmony.Patch(Game.StationaryCamera,
-                    prefix: new HarmonyMethod(typeof(View), nameof(StationaryCameraPrefix)),
-                    postfix: new HarmonyMethod(typeof(View), nameof(StationaryCameraPostfix)));
+                Plugin.Enable(new CameraPatch());
             }
 
-            if (Game.SetFov != null)
-                harmony.Patch(Game.SetFov, prefix: new HarmonyMethod(typeof(View), nameof(SetFovPrefix)));
         }
 
         // The turret camera eases from wherever it is now, so a constant shift would pile up every frame. Take
         // last frame's shift off before the game updates the camera and put it back afterwards.
-        public static void StationaryCameraPrefix()
+        private static void BeforeCamera()
         {
             if (_shiftedCamera == null)
                 return;
 
-            _shiftedCamera.localPosition -= _appliedShift;
+            _shiftedCamera.localPosition = VMath.Sub(_shiftedCamera.localPosition, _appliedShift);
             _shiftedCamera = null;
         }
 
-        public static void StationaryCameraPostfix(object __instance)
+        private static void AfterCamera(object __instance)
         {
             try
             {
-                bool aiming = (bool)Game.IsAiming.GetValue(__instance, null);
+                bool aiming = (bool)Game.IsAiming.Get(__instance);
                 Turret.NoteCameraUpdate(aiming);
 
                 // Looked up once per weapon, not every frame.
-                if (!ReferenceEquals(__instance, _animation) || Turret.HandsCamera == null)
+                if (!Game.Same(__instance, _animation) || Turret.HandsCamera == null)
                 {
                     _animation = __instance;
-                    object hands = Game.HandsContainer.GetValue(__instance);
-                    Turret.HandsCamera = hands == null ? null : Game.CameraTransform.GetValue(hands) as Transform;
+                    object hands = Game.HandsContainer.Get(__instance);
+                    Turret.HandsCamera = hands == null ? null : Game.CameraTransform.Get(hands) as Transform;
                 }
                 Transform camera = Turret.HandsCamera;
 
-                float offset = Settings.SightForwardOffset.Value;
-                if (!aiming || offset == 0f || camera == null)
+                float target = aiming && Settings.CloserView.Value ? SightOffset : 0f;
+                _offset = Zoom.Approach(_offset, target, 0.0005f);
+                if (_offset == 0f || camera == null)
                     return;
 
-                _appliedShift = new Vector3(0f, 0f, offset);
-                camera.localPosition += _appliedShift;
+                _appliedShift = VMath.V(0f, 0f, _offset);
+                camera.localPosition = VMath.Add(camera.localPosition, _appliedShift);
                 _shiftedCamera = camera;
             }
             catch (Exception e)
@@ -68,15 +70,18 @@ namespace TurretTweaks
             }
         }
 
-        // CameraManager.SetFov(fov, speed, reset): the last argument is false for the zoom-in when aiming.
-        public static void SetFovPrefix(ref float __0, bool __2)
+        private sealed class CameraPatch : ModulePatch
         {
-            if (__2 || Zoom.Applying)
-                return;
-            if (!Turret.Mounted && !Turret.CameraRunning)
-                return;
+            public CameraPatch() : base(Plugin.Guid) { }
 
-            __0 = Zoom.AimFov(Mathf.Max(5f, __0 - Settings.AimFovReduction.Value));
+            protected override MethodBase GetTargetMethod() => Game.StationaryCamera;
+
+            [PatchPrefix]
+            private static void Prefix() => BeforeCamera();
+
+            [PatchPostfix]
+            private static void Postfix(object __instance) => AfterCamera(__instance);
         }
+
     }
 }

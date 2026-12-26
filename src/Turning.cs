@@ -1,5 +1,6 @@
 using System;
-using HarmonyLib;
+using System.Reflection;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace TurretTweaks
@@ -10,46 +11,40 @@ namespace TurretTweaks
     /// </summary>
     internal static class Turning
     {
-        // Vanilla caps turret turns at 0.5 degrees per frame, which is what makes them feel so sluggish. Removing the
-        // cap entirely means a long frame (the game stalls, mouse movement piles up) turns the turret in one giant
-        // jump, usually straight into an aim limit. So the cap is a turning speed instead, applied over the frame's
-        // real length, with the length itself limited.
-        private const float MaxFrameSeconds = 1f / 30f;
+        // Vanilla caps turret turns at 0.5 degrees per frame, which is what makes them feel so sluggish.
+        private const float NoTurnCap = 100000f;
 
-        // A frame this long was a stall. Whatever the mouse did during it is not a real flick, so barely turn.
-        private const float StallSeconds = 0.1f;
-        private const float StallCap = 2f;
-        private const float MinCap = 0.5f;
+        private static object _state, _sensitivity, _speedClamp;
+        private static bool _overridden;
+        private static MethodInfo _invoke;
 
-        public static void Install(Harmony harmony)
+        public static void Install()
         {
             if (Game.GetRotationMultiplier != null && Game.GetSensitivity != null &&
                 Game.MouseSensitivityModifier != null && Game.CurrentManagedState != null)
             {
-                harmony.Patch(Game.GetRotationMultiplier,
-                    prefix: new HarmonyMethod(typeof(Turning), nameof(RotationMultiplierPrefix)));
+                Plugin.Enable(new MultiplierPatch());
             }
 
             if (Game.ClampRotation != null && Game.StateSensitivity != null && Game.RotationSpeedClamp != null)
-            {
-                harmony.Patch(Game.ClampRotation,
-                    prefix: new HarmonyMethod(typeof(Turning), nameof(ClampRotationPrefix)),
-                    postfix: new HarmonyMethod(typeof(Turning), nameof(ClampRotationPostfix)));
-            }
+                Plugin.Enable(new ClampPatch());
         }
 
         // On a turret the game uses the weapon's own aim sensitivity, which is far lower than your setting.
         // Use the normal mouse sensitivity instead.
-        public static bool RotationMultiplierPrefix(object __instance, ref float __result)
+        private static bool RotationMultiplier(object __instance, ref float __result)
         {
             try
             {
-                if (!Turret.IsTurretState(Game.CurrentManagedState.GetValue(__instance, null)))
+                if (!Turret.Mounted || !Settings.FasterTurning.Value || !Game.Same(Game.CurrentManagedState.Get(__instance), Turret.State))
                     return true;
 
-                var sensitivity = (Func<float>)Game.GetSensitivity.GetValue(__instance);
-                float modifier = (float)Game.MouseSensitivityModifier.GetValue(__instance);
-                __result = sensitivity() * (1f + modifier);
+                // An Il2Cpp delegate, so call it through its Invoke method.
+                object sensitivity = Game.GetSensitivity.Get(__instance);
+                if (_invoke == null)
+                    _invoke = sensitivity.GetType().GetMethod("Invoke");
+                float value = (float)_invoke.Invoke(sensitivity, null);
+                __result = value * (1f + (float)Game.MouseSensitivityModifier.Get(__instance));
                 return false;
             }
             catch (Exception e)
@@ -59,15 +54,35 @@ namespace TurretTweaks
             }
         }
 
-        public static void ClampRotationPrefix(object __instance)
+        private static void BeforeClamp(object __instance)
         {
-            if (!Turret.IsTurretState(__instance))
+            if (!Game.Same(__instance, Turret.State))
                 return;
 
             try
             {
-                Game.StateSensitivity.SetValue(__instance, Settings.SensitivityMultiplier.Value / Zoom.SensitivityDivisor);
-                Game.RotationSpeedClamp.SetValue(__instance, TurnCap());
+                Turret.AlignYaw(__instance);
+
+                if (!Game.Same(__instance, _state))
+                {
+                    _state = __instance;
+                    _sensitivity = Game.StateSensitivity.Get(__instance);
+                    _speedClamp = Game.RotationSpeedClamp.Get(__instance);
+                    _overridden = false;
+                }
+
+                if (Settings.FasterTurning.Value)
+                {
+                    Game.StateSensitivity.Set(__instance, Settings.TurnSensitivity.Value / Zoom.SensitivityDivisor);
+                    Game.RotationSpeedClamp.Set(__instance, NoTurnCap);
+                    _overridden = true;
+                }
+                else if (_overridden)
+                {
+                    Game.StateSensitivity.Set(__instance, _sensitivity);
+                    Game.RotationSpeedClamp.Set(__instance, _speedClamp);
+                    _overridden = false;
+                }
             }
             catch (Exception e)
             {
@@ -75,39 +90,29 @@ namespace TurretTweaks
             }
         }
 
-        // Degrees the turret may turn this frame.
-        private static float TurnCap()
-        {
-            float frame = Time.unscaledDeltaTime;
-            if (frame > StallSeconds)
-                return StallCap;
-
-            return Mathf.Max(MinCap, Settings.MaxTurnSpeed.Value * Mathf.Min(frame, MaxFrameSeconds));
-        }
-
-        // With the old cap gone it is easy to overshoot an aim limit in one frame, and the game then throws the
+        // With the speed cap gone it is easy to overshoot an aim limit in one frame, and the game then throws the
         // whole turn away, so you stop on the other axis too. Clamp each axis ourselves and you slide along the edge.
-        public static void ClampRotationPostfix(object __instance, ref Vector3 __result)
+        private static void AfterClamp(object __instance, ref Vector3 __result)
         {
-            if (!Turret.HasLimits || !ReferenceEquals(__instance, Turret.State))
+            if (!Turret.HasLimits || !Game.Same(__instance, Turret.State))
                 return;
             if (Game.StateContext == null || Game.ContextRotation == null)
                 return;
 
             try
             {
-                object context = Game.StateContext.GetValue(__instance);
+                object context = Game.StateContext.Get(__instance);
                 if (context == null)
                     return;
 
-                var rotation = (Vector2)Game.ContextRotation.GetValue(context, null);
+                var rotation = (Vector2)Game.ContextRotation.Get(context);
                 Vector3 turn = __result;
 
                 // Leave an axis alone if it is nowhere near its limits (the angle may have wrapped).
                 if (InRange(rotation.x, Turret.YawLimit))
-                    turn.x = Mathf.Clamp(rotation.x + turn.x, Turret.YawLimit.x, Turret.YawLimit.y) - rotation.x;
+                    turn.x = Math.Clamp(rotation.x + turn.x, Turret.YawLimit.x, Turret.YawLimit.y) - rotation.x;
                 if (InRange(rotation.y, Turret.PitchLimit))
-                    turn.y = Mathf.Clamp(rotation.y + turn.y, Turret.PitchLimit.x, Turret.PitchLimit.y) - rotation.y;
+                    turn.y = Math.Clamp(rotation.y + turn.y, Turret.PitchLimit.x, Turret.PitchLimit.y) - rotation.y;
 
                 __result = turn;
             }
@@ -121,6 +126,29 @@ namespace TurretTweaks
         {
             const float margin = 5f;
             return angle >= limit.x - margin && angle <= limit.y + margin;
+        }
+
+        private sealed class MultiplierPatch : ModulePatch
+        {
+            public MultiplierPatch() : base(Plugin.Guid) { }
+
+            protected override MethodBase GetTargetMethod() => Game.GetRotationMultiplier;
+
+            [PatchPrefix]
+            private static bool Prefix(object __instance, ref float __result) => RotationMultiplier(__instance, ref __result);
+        }
+
+        private sealed class ClampPatch : ModulePatch
+        {
+            public ClampPatch() : base(Plugin.Guid) { }
+
+            protected override MethodBase GetTargetMethod() => Game.ClampRotation;
+
+            [PatchPrefix]
+            private static void Prefix(object __instance) => BeforeClamp(__instance);
+
+            [PatchPostfix]
+            private static void Postfix(object __instance, ref Vector3 __result) => AfterClamp(__instance, ref __result);
         }
     }
 }

@@ -7,21 +7,20 @@ less of a chore to use.
 
 - **Normal turning speed.** Vanilla turrets cap every turn at 0.5 degrees per frame and use a much lower sensitivity than
   the rest of the game. With this mod a turret turns at the same mouse sensitivity as anything else.
-- **Wider aim limits.** Adds 30 degrees on every side by default. Left/right and up/down are separate sliders.
+- **Wider aim limits.** Adds 30 degrees on every side by default.
 - **No sticking at the limits.** With the turn-speed cap gone it's easy to slam into an aim limit, so you slide
   along the edge instead of freezing.
 - **Closer, tighter view.** A narrower field of view and a camera that sits closer to the sight while you aim.
-- **Grenades land where the AGS is aimed.** The aim line is followed to whatever it hits and the grenade is raised
-  just enough to come down there, at any elevation and distance inside the aim limits. Looking down the sight, it
-  lands where the sight points.
+- **AGS scope zero correction.** The centre of the AGS scope's crosshair is where a grenade fired now would land, so
+  there's no need to use the rangefinder.
 - **Landing arc.** A faint red line shows where a grenade fired right now would fly and land, starting thin at the
   barrel and fading in along its length, with a circle for the blast radius where it comes down on flat ground. It
   follows the barrel as you turn and elevate, fades in a second after you get on the turret, fades out when you
   leave, and hides while you look down the sight. The DShK gets the line without the circle.
-- **Mouse wheel zoom.** Scroll while aiming a turret to change the magnification between 1x and 4x. Turning slows down as
+- **Mouse wheel zoom.** Scroll while aiming a turret to change the magnification up to 4x (adjustable). Turning slows down as
   you zoom so it stays controllable.
 
-Everything is adjustable with sliders in the BepInEx configuration manager (F12 by default).
+Each feature can be switched on or off in the BepInEx configuration manager (F12 by default).
 
 ## Install
 
@@ -31,52 +30,40 @@ Everything is adjustable with sliders in the BepInEx configuration manager (F12 
 
 There is no server component.
 
-If you used a development build of this mod earlier, delete `BepInEx/config/sirhroflstomp-turrettweaks.cfg` once so the
-new settings are created.
+If you are updating from an earlier version, delete `BepInEx/config/sirhroflstomp-turrettweaks.cfg` to clear out old
+settings.
 
 ## Configuration
 
-| Section | Setting | Default | Range | |
-| --- | --- | --- | --- | --- |
-| Turning | SensitivityMultiplier | 1 | 0.1 - 3 | Turret sensitivity compared to normal. 1 is identical. |
-| Turning | MaxTurnSpeed | 720 | 90 - 3600 | Fastest the turret can turn, in degrees per second. Stops a lag spike from whipping the turret into an aim limit. |
-| Arc | ShowArc | on | | Draw the landing arc from the barrel. Hidden while aiming down the sight. |
-| Arc | ArcColor | red | | Colour of the arc and the blast circle. |
-| Arc | ArcOpacity | 0.2 | 0.02 - 1 | How solid the arc is once it has faded in from the barrel. 0.2 is 20% visible. |
-| Arc | SplashOpacity | 0.4 | 0.02 - 1 | How solid the blast circle at the end of the arc is. 0.4 is 40% visible. |
-| Arc | SplashRadius | 0 | 0 - 30 | Radius of the blast circle in meters. 0 uses the grenade's own value when the game gives one, otherwise 7. |
-| Arc | ArcExaggeration | 1 | 1 - 10 | Stretches the arc's height so a flat flight shows as a visible curve; the start and landing stay exact. 1 is the true shape. |
-| Arc | GrenadeSpeed | 185 | 50 - 300 | Muzzle speed the arc assumes until the first shot has been fired. |
-| Aim limits | ExtraLeftRightAngle | 30 | 0 - 90 | Degrees added to the left and right limits. |
-| Aim limits | ExtraUpDownAngle | 30 | 0 - 90 | Degrees added above and below. |
-| View | AimFovReduction | 25 | 0 - 60 | Degrees taken off the field of view while aiming. |
-| View | SightForwardOffset | 0.05 | -0.5 - 0.5 | Meters the camera moves toward the sight. |
-| Zoom | Enabled | on | | Mouse wheel zoom while aiming. |
-| Zoom | MinZoom / MaxZoom | 1 / 4 | 1 - 8 | Zoom range. |
-| Zoom | ZoomStep | 0.5 | 0.25 - 1 | Zoom change per wheel notch. |
-| Zoom | ScaleSensitivityWithZoom | on | | Slow turning down when zoomed in. |
+Press F12. There are six numbered sections, each with an **Enabled** checkbox and its settings below:
 
-The aim limit changes apply when you mount a turret, so get off and back on after changing them.
+1. Faster turning: turn sensitivity.
+2. Wider aim limits: extra left and right angle, extra up and down angle.
+3. Landing arc: blast circle checkbox, arc colour and opacity.
+4. AGS scope zero correction.
+5. Closer aim view: aim view zoom.
+6. Mouse wheel zoom: zoom style (field of view or picture-in-picture) and max zoom.
 
 ## Notes
 
-- Tested on SPT 4.1.6. The mod finds the game's classes by name, so a game update that renames them will turn the
-  affected feature off and log a warning instead of crashing.
-- The zoom works by narrowing the camera's field of view. It isn't a real scope picture.
+- Version 2.x is for SPT 5.0. For SPT 4.1 use 1.1.0. The mod finds the game's classes by name, so a game update that
+  renames them will turn the affected feature off and log a warning instead of crashing.
+- The mouse wheel zoom works by narrowing your field of view. Picture-in-picture mode narrows the AGS scope's picture instead.
 - Bots that use turrets get the wider limits too.
-- The arc and the shot follow the barrel, not the camera. The camera follows the turret's turning but not its
-  elevation, so it can't say where the barrel points up and down. Looking down the sight, the shot uses the camera
-  that turns with the barrel instead, which is what puts the grenade where the sight points.
-- If the aim line hits nothing (aiming at the sky), the grenade leaves along the barrel and the arc shows where
-  gravity brings it down.
+- The arc follows the barrel, and grenades fly as the game fires them.
 
 ## Building
 
-You need the .NET SDK and an SPT install to build against.
+You need the .NET 10 SDK and an SPT 5.0 install that has been launched once, so that `BepInEx/interop` exists.
 
 1. Copy `GameDir.props.example` to `GameDir.props` and set `GameDir` to your SPT folder.
 2. Run `dotnet build -c Release`. The DLL is copied into `BepInEx/plugins` of that install.
 3. `./package.ps1` builds and makes a release zip in `dist/`.
+
+## AI disclosure
+
+Most of this mod's code was written with an AI assistant (Anthropic's Claude), directed and tested in game by the
+author.
 
 ## License
 

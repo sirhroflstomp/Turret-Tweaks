@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Reflection;
 using UnityEngine;
 
 namespace TurretTweaks
@@ -12,7 +10,10 @@ namespace TurretTweaks
     internal static class Barrel
     {
         // If the fireport is further than this from where a shot really started, it is probably the wrong object.
-        private const float Tolerance = 0.25f;
+        private const float Tolerance = 1.5f;
+
+        // How far the AGS muzzle rises per unit of sine of elevation, measured from real shots.
+        private const float MuzzleArm = 0.72f;
 
         // Searching the weapon's hierarchy is slow. A fireport that was found is rechecked every RecheckFrames, and a
         // failed search is retried every RetryFrames, a few times at most.
@@ -30,10 +31,13 @@ namespace TurretTweaks
 
         // Which of the fireport's axes the barrel points along. Until a real shot tells us exactly, it is worked out
         // from which way the turret is facing.
-        private static Vector3 _axis = Vector3.forward;
+        private static Vector3 _axis = VMath.V(0f, 0f, 1f);
         private static bool _axisLocked;
 
-        private static readonly Vector3[] Axes = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+        private static readonly Vector3[] Axes = {
+            VMath.V(1f, 0f, 0f), VMath.V(-1f, 0f, 0f), VMath.V(0f, 1f, 0f),
+            VMath.V(0f, -1f, 0f), VMath.V(0f, 0f, 1f), VMath.V(0f, 0f, -1f)
+        };
 
         private static Camera _camera;
         private static int _cameraFrame = -1000;
@@ -62,8 +66,8 @@ namespace TurretTweaks
         /// <summary>Muzzle position and barrel direction, or false if the fireport has not been found.</summary>
         public static bool TryGet(out Vector3 muzzle, out Vector3 direction)
         {
-            muzzle = Vector3.zero;
-            direction = Vector3.forward;
+            muzzle = VMath.V(0f, 0f, 0f);
+            direction = VMath.V(0f, 0f, 1f);
 
             Transform fireport = Find();
             if (fireport == null)
@@ -73,8 +77,34 @@ namespace TurretTweaks
                 _axis = PickAxis(fireport);
 
             muzzle = fireport.position;
-            direction = fireport.TransformDirection(_axis).normalized;
+            direction = VMath.Normalize(fireport.TransformDirection(_axis));
+            Elevate(ref muzzle, ref direction);
             return true;
+        }
+
+        /// <summary>The turret view's up and down angle in degrees, positive looking down.</summary>
+        public static float ViewPitch
+        {
+            get
+            {
+                object context = Turret.State == null ? null : Game.StateContext?.Get(Turret.State);
+                return context == null || Game.ContextRotation == null ? 0f : ((Vector2)Game.ContextRotation.Get(context)).y;
+            }
+        }
+
+        // Some of the game's fireports turn with the turret but never tilt. If this one is level while the view is
+        // not, take the elevation from the view.
+        private static void Elevate(ref Vector3 muzzle, ref Vector3 direction)
+        {
+            float pitch = ViewPitch;
+            if (MathF.Abs(pitch) < 2f || MathF.Abs(direction.y) > 0.02f)
+                return;
+
+            float elevation = -pitch * VMath.Deg2Rad;
+            Vector3 flat = VMath.Normalize(VMath.V(direction.x, 0f, direction.z));
+            float cos = MathF.Cos(elevation);
+            direction = VMath.V(flat.x * cos, MathF.Sin(elevation), flat.z * cos);
+            muzzle.y += MuzzleArm * MathF.Sin(elevation);
         }
 
         /// <summary>Called on every real turret shot with where it started and the direction the game fired it.</summary>
@@ -82,13 +112,17 @@ namespace TurretTweaks
         {
             LastShotTime = Time.unscaledTime;
 
-            if (_fireport == null || _distrusted || direction.sqrMagnitude < 0.5f)
+            if (_fireport == null || _distrusted || VMath.SqrLength(direction) < 0.5f)
                 return;
 
-            _axis = _fireport.InverseTransformDirection(direction).normalized;
-            _axisLocked = true;
+            // The AGS axis is known. Learning it from a shot would bake that shot's elevation into a level fireport.
+            if (!_weapon.Contains("ags"))
+            {
+                _axis = VMath.Normalize(_fireport.InverseTransformDirection(direction));
+                _axisLocked = true;
+            }
 
-            if (Vector3.Distance(_fireport.position, origin) <= Tolerance)
+            if (VMath.Distance(_fireport.position, origin) <= Tolerance)
                 _misses = 0;
             else if (++_misses >= 3)
                 _distrusted = true;
@@ -114,16 +148,15 @@ namespace TurretTweaks
 
             try
             {
-                if (Turret.State == null || Game.StateContext == null || Game.ContextPlayer == null || Game.PlayerHands == null)
+                if (Turret.State == null || Game.PlayerHands == null)
                     return null;
 
-                object context = Game.StateContext.GetValue(Turret.State);
-                object player = context == null ? null : Game.ContextPlayer.GetValue(context);
-                object hands = player == null ? null : Game.PlayerHands.GetValue(player, null);
+                object player = Turret.Owner(Turret.State);
+                object hands = player == null ? null : Game.PlayerHands.Get(player);
                 if (hands == null)
                     return null;
 
-                if (!ReferenceEquals(hands, _hands))
+                if (!Game.Same(hands, _hands))
                 {
                     // New weapon, start over.
                     _hands = hands;
@@ -143,15 +176,18 @@ namespace TurretTweaks
                     if (_fireport != null)
                     {
                         _misses = 0;
-                        _weapon = _fireport.root.name.ToLowerInvariant();
-                        if (_weapon.Contains("dshk"))
+                        // The turret's name can be anywhere above the fireport, not only at the top.
+                        _weapon = "";
+                        for (Transform part = _fireport; part != null; part = part.parent)
+                            _weapon += part.name.ToLowerInvariant() + "/";
+                        if (_weapon.Contains("dshk") || _weapon.Contains("utes"))
                             _grenades = false;
 
                         // On the AGS the barrel runs along the fireport's negative Y. Other weapons get worked out
                         // from the way the turret faces until the first shot.
                         if (_weapon.Contains("ags"))
                         {
-                            _axis = Vector3.down;
+                            _axis = VMath.V(0f, -1f, 0f);
                             _axisLocked = true;
                         }
                     }
@@ -209,9 +245,9 @@ namespace TurretTweaks
 
             Vector3 heading = _camera.transform.forward;
             heading.y = 0f;
-            if (heading.sqrMagnitude < 0.01f)
+            if (VMath.SqrLength(heading) < 0.01f)
                 return _axis;
-            heading.Normalize();
+            heading = VMath.Normalize(heading);
 
             Vector3 best = _axis;
             float bestScore = float.MinValue;
@@ -219,7 +255,7 @@ namespace TurretTweaks
             {
                 Vector3 world = fireport.TransformDirection(axis);
                 world.y = 0f;
-                float score = Vector3.Dot(world, heading);
+                float score = VMath.Dot(world, heading);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -229,67 +265,38 @@ namespace TurretTweaks
             return best;
         }
 
-        // Looks for a transform named fireport under whatever the player is holding.
+        // Looks for a transform named fireport, first under what the player is holding and then under the turret.
+        // Only these named members are read: calling every getter on a game object can crash IL2CPP.
         private static Transform Search(object hands)
         {
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            var roots = new List<Transform>();
+            object turret = Game.StateWeapon?.Get(Turret.State);
 
-            for (Type type = hands.GetType(); type != null && type != typeof(object) && roots.Count < 24; type = type.BaseType)
+            foreach (object source in new[] { hands, turret })
             {
-                foreach (FieldInfo field in type.GetFields(flags))
-                {
-                    FieldInfo captured = field;
-                    AddRoot(roots, captured.FieldType, delegate { return captured.GetValue(hands); });
-                }
+                if (source == null)
+                    continue;
 
-                foreach (PropertyInfo property in type.GetProperties(flags))
+                var roots = new[]
                 {
-                    if (property.GetIndexParameters().Length != 0 || !property.CanRead)
+                    Ballistics.ReadMember(Ballistics.ReadMember(source, "CurrentFireport"), "Original") as Transform,
+                    (Ballistics.ReadMember(source, "ControllerGameObject") as GameObject)?.transform,
+                    (source as Component)?.transform
+                };
+
+                foreach (Transform root in roots)
+                {
+                    if (root == null)
                         continue;
 
-                    PropertyInfo captured = property;
-                    AddRoot(roots, captured.PropertyType, delegate { return captured.GetValue(hands, null); });
-                }
-            }
-
-            foreach (Transform root in roots)
-            {
-                foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (child.name.IndexOf("fireport", StringComparison.OrdinalIgnoreCase) >= 0)
-                        return child;
+                    var children = root.GetComponentsInChildren<Transform>(true);
+                    for (int i = 0; i < children.Length; i++)
+                    {
+                        if (children[i].name.IndexOf("fireport", StringComparison.OrdinalIgnoreCase) >= 0)
+                            return children[i];
+                    }
                 }
             }
             return null;
-        }
-
-        private static void AddRoot(List<Transform> roots, Type type, Func<object> read)
-        {
-            bool transform = type == typeof(Transform);
-            bool component = typeof(Component).IsAssignableFrom(type);
-            if (!transform && !component && type != typeof(GameObject))
-                return;
-
-            try
-            {
-                var value = read() as UnityEngine.Object;
-                if (value == null)
-                    return;
-
-                Transform root = value as Transform;
-                if (root == null)
-                {
-                    var comp = value as Component;
-                    root = comp != null ? comp.transform : ((GameObject)value).transform;
-                }
-
-                if (!roots.Contains(root))
-                    roots.Add(root);
-            }
-            catch
-            {
-            }
         }
     }
 }

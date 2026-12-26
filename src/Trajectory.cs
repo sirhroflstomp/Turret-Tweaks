@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -5,7 +6,7 @@ namespace TurretTweaks
 {
     /// <summary>
     /// Draws where a grenade fired right now would go: a line from the muzzle to the landing point, plus a circle
-    /// for the blast. It uses the same aim and physics as the real shot (Ballistics.Solve), so the two match.
+    /// for the blast.
     /// Hidden while looking down the sight so it doesn't get in the way.
     /// </summary>
     internal static class Trajectory
@@ -21,7 +22,7 @@ namespace TurretTweaks
         // How often the arc is rebuilt, and only when the barrel moved. Recoil keeps the barrel moving while firing,
         // so it backs off then to leave the frame time for the shooting.
         private const float RefreshInterval = 1f / 30f;
-        private const float FiringInterval = 0.25f;
+        private const float FiringInterval = 0.1f;
         private const float FiringWindow = 0.5f;
         private const float IdleRefreshInterval = 0.5f;
 
@@ -35,9 +36,17 @@ namespace TurretTweaks
         private const float FadeCurve = 9f;
 
         private const int RingPoints = 48;
+        private const float RingOpacity = 0.4f;
+        private const int DensePoints = 8;
 
-        // The circle is only drawn on ground that is roughly level (this is the cosine of the steepest slope).
-        private const float MinLevelNormal = 0.9f;
+        // The circle shows only where the round lands on ground: not too steep, and with ground around it.
+        private const float MinGroundNormal = 0.7f;
+        private const float GroundProbe = 1.5f;
+        private const float RingFadeInSeconds = 0.2f;
+        private const float RingFadeOutSeconds = 0.08f;
+
+        private static bool _ringWanted;
+        private static float _ringFade;
 
         // Muzzle speed to assume for the DShK until it has fired.
         private const float BulletSpeed = 850f;
@@ -55,7 +64,6 @@ namespace TurretTweaks
         private static readonly Gradient Fade = new Gradient();
 
         private static readonly List<Vector3> Points = new List<Vector3>();
-        private static Vector3[] _positions = new Vector3[MaxSteps + 2];
 
         private static LineRenderer _arc;
         private static LineRenderer _ring;
@@ -66,7 +74,7 @@ namespace TurretTweaks
         private static bool _wasMounted;
         private static float _shownAlpha = -1f;
 
-        private static Vector3 _landingNormal = Vector3.up;
+        private static Vector3 _landingNormal = VMath.V(0f, 1f, 0f);
         private static bool _landed;
 
         private static float _lastBuild = -1000f;
@@ -82,6 +90,12 @@ namespace TurretTweaks
         public static void Tick()
         {
             bool mounted = Turret.Mounted;
+            if (!mounted && _presence <= 0f)
+            {
+                _wasMounted = false;
+                return;
+            }
+
             if (mounted && !_wasMounted)
             {
                 _mountedAt = Time.unscaledTime;
@@ -89,17 +103,20 @@ namespace TurretTweaks
             }
             _wasMounted = mounted;
 
-            Vector3 muzzle = Vector3.zero;
-            Vector3 barrel = Vector3.forward;
+            Vector3 muzzle = VMath.V(0f, 0f, 0f);
+            Vector3 barrel = VMath.V(0f, 0f, 1f);
             bool show = Settings.ShowArc.Value && mounted && !Turret.Aiming && Time.unscaledTime - _mountedAt >= MountDelay &&
                 Barrel.TryGet(out muzzle, out barrel);
 
             FadePresence(show);
             if (_presence <= 0.001f)
             {
+                _presence = 0f;
                 Hide();
                 return;
             }
+
+            FadeRing();
 
             // Fading out, so leave the arc where it is.
             if (!show)
@@ -114,27 +131,27 @@ namespace TurretTweaks
             if (_arc == null || _ring == null)
                 return;
 
-            float radius = Settings.SplashRadius.Value > 0f ? Settings.SplashRadius.Value : Ballistics.SplashRadius;
-            float speed = Ballistics.LastSpeed > 0f ? Ballistics.LastSpeed : (Barrel.FiresGrenades ? Settings.GrenadeSpeed.Value : BulletSpeed);
+            float radius = Ballistics.SplashRadius;
+            float speed = Ballistics.LastSpeed > 0f ? Ballistics.LastSpeed : (Barrel.FiresGrenades ? Ballistics.GrenadeSpeed : BulletSpeed);
 
             // Only grenades explode, so bullet guns get just the line.
-            bool blast = Barrel.FiresGrenades && speed < Ballistics.MaxCompensatedSpeed;
+            bool blast = Settings.BlastCircle.Value && Barrel.FiresGrenades && speed < Ballistics.MaxCompensatedSpeed;
 
             Color color = Settings.ArcColor.Value;
             float opacity = Settings.ArcOpacity.Value;
-            float ringOpacity = Settings.SplashOpacity.Value;
-            bool restyle = color != _styledColor || !Mathf.Approximately(opacity, _styledOpacity);
-            if (restyle || !Mathf.Approximately(ringOpacity, _styledRing))
+            float ringOpacity = RingOpacity;
+            bool restyle = color != _styledColor || !(MathF.Abs(opacity - _styledOpacity) < 0.0001f);
+            if (restyle || !(MathF.Abs(ringOpacity - _styledRing) < 0.0001f))
             {
                 _styledRing = ringOpacity;
-                SetOpacity(_ring, color, ringOpacity);
+                SetOpacity(_ring, color, ringOpacity * _ringFade);
             }
 
-            float stamp = speed + Settings.ArcExaggeration.Value * 3f + radius * 11f + (blast ? 0.25f : 0f);
+            float stamp = speed + radius * 11f + (blast ? 0.25f : 0f);
 
             // Skip the rebuild unless something moved or a setting changed.
-            bool changed = restyle || !_arc.enabled || !Mathf.Approximately(stamp, _builtStamp) ||
-                (muzzle - _builtMuzzle).sqrMagnitude > 0.0004f || Vector3.Angle(barrel, _builtDirection) > 0.1f;
+            bool changed = restyle || !_arc.enabled || !(MathF.Abs(stamp - _builtStamp) < 0.0001f) ||
+                VMath.SqrLength(VMath.Sub(muzzle, _builtMuzzle)) > 0.0004f || VMath.Angle(barrel, _builtDirection) > 0.1f;
             if (!changed && Time.unscaledTime - _lastBuild < IdleRefreshInterval)
                 return;
 
@@ -143,28 +160,50 @@ namespace TurretTweaks
             _builtDirection = barrel;
             _builtStamp = stamp;
 
-            long started = Perf.Start();
-
-            // Same aim as the real shot.
-            Aim aim = Ballistics.Solve(muzzle, barrel, speed);
-            Simulate(muzzle, aim.Direction * speed);
-            Stretch(Settings.ArcExaggeration.Value);
-
-            if (_positions.Length < Points.Count)
-                _positions = new Vector3[Points.Count];
-            Points.CopyTo(_positions);
-            _arc.positionCount = Points.Count;
-            _arc.SetPositions(_positions);
+            Simulate(muzzle, VMath.Mul(barrel, speed));
+            Draw();
             Style(color, opacity, restyle);
             _arc.enabled = true;
 
-            // The circle lies flat, so skip it on slopes and for guns without explosive rounds.
-            if (blast && _landed && _landingNormal.y >= MinLevelNormal)
+            // The circle always follows the end of the path, also while it is fading out.
+            if (blast)
                 DrawRing(Points[Points.Count - 1], radius);
-            else
-                _ring.enabled = false;
+            _ringWanted = blast && _landed && OnGround(Points[Points.Count - 1]);
+        }
 
-            Perf.Stop("arc rebuild", started);
+        private static bool OnGround(Vector3 point)
+        {
+            if (_landingNormal.y < MinGroundNormal)
+                return false;
+
+            // A lamppost or railing has a level top but nothing beside it.
+            int supported = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = i * MathF.PI * 0.5f;
+                Vector3 above = VMath.V(point.x + MathF.Cos(angle) * GroundProbe, point.y + 1.5f,
+                    point.z + MathF.Sin(angle) * GroundProbe);
+
+                RaycastHit hit;
+                if (Physics.Raycast(above, VMath.V(0f, -1f, 0f), out hit, 3f, Ballistics.WorldMask))
+                    supported++;
+            }
+            return supported >= 3;
+        }
+
+        private static void FadeRing()
+        {
+            if (_ring == null)
+                return;
+
+            float step = Time.unscaledDeltaTime / (_ringWanted ? RingFadeInSeconds : RingFadeOutSeconds);
+            float fade = Math.Clamp(_ringFade + (_ringWanted ? step : -step), 0f, 1f);
+            if (MathF.Abs(fade - _ringFade) > 0.0001f)
+            {
+                _ringFade = fade;
+                SetOpacity(_ring, Settings.ArcColor.Value, RingOpacity * fade);
+            }
+            _ring.enabled = fade > 0f && _ring.positionCount > 0;
         }
 
         // Eases the overall visibility toward shown or hidden. It's a tint on the shared material, so the arc and the
@@ -173,14 +212,14 @@ namespace TurretTweaks
         {
             float step = Time.unscaledDeltaTime;
             if (show)
-                _presence = Mathf.Min(1f, _presence + step / FadeInSeconds);
+                _presence = MathF.Min(1f, _presence + step / FadeInSeconds);
             else
-                _presence = Mathf.Max(0f, _presence - step / (Turret.Aiming ? SightFadeOutSeconds : FadeOutSeconds));
+                _presence = MathF.Max(0f, _presence - step / (Turret.Aiming ? SightFadeOutSeconds : FadeOutSeconds));
 
-            if (_material != null && !Mathf.Approximately(_presence, _shownAlpha))
+            if (_material != null && !(MathF.Abs(_presence - _shownAlpha) < 0.0001f))
             {
                 _shownAlpha = _presence;
-                _material.color = new Color(1f, 1f, 1f, _presence);
+                _material.color = new Color { r = 1f, g = 1f, b = 1f, a = _presence };
             }
         }
 
@@ -189,24 +228,24 @@ namespace TurretTweaks
         {
             float length = 0f;
             for (int i = 1; i < Points.Count; i++)
-                length += Vector3.Distance(Points[i - 1], Points[i]);
+                length += VMath.Distance(Points[i - 1], Points[i]);
 
-            if (!force && Mathf.Abs(length - _styledLength) < 0.02f * length)
+            if (!force && MathF.Abs(length - _styledLength) < (Time.unscaledTime - Barrel.LastShotTime < FiringWindow ? 0.15f : 0.02f) * length)
                 return;
 
             _styledLength = length;
             _styledColor = color;
             _styledOpacity = opacity;
 
-            float taper = length > 0.01f ? Mathf.Clamp(TaperMeters / length, 0.001f, 0.5f) : 0.5f;
+            float taper = length > 0.01f ? Math.Clamp(TaperMeters / length, 0.001f, 0.5f) : 0.5f;
             _arc.widthMultiplier = ArcWidth;
             _arc.widthCurve = new AnimationCurve(new Keyframe(0f, MuzzleWidthFraction), new Keyframe(taper, 1f), new Keyframe(1f, 1f));
 
-            float fade = length > 0.01f ? Mathf.Clamp(FadeMeters / length, 0.001f, 0.9f) : 0.5f;
-            float scale = 1f / Mathf.Log(1f + FadeCurve);
+            float fade = length > 0.01f ? Math.Clamp(FadeMeters / length, 0.001f, 0.9f) : 0.5f;
+            float scale = 1f / MathF.Log(1f + FadeCurve);
             for (int i = 0; i < FadeSteps.Length; i++)
             {
-                float alpha = opacity * Mathf.Log(1f + FadeCurve * FadeSteps[i]) * scale;
+                float alpha = opacity * MathF.Log(1f + FadeCurve * FadeSteps[i]) * scale;
                 AlphaKeys[i] = new GradientAlphaKey(alpha, fade * FadeSteps[i]);
             }
             AlphaKeys[FadeSteps.Length] = new GradientAlphaKey(opacity, 1f);
@@ -223,21 +262,27 @@ namespace TurretTweaks
             if (_ring.positionCount != RingPoints)
                 _ring.positionCount = RingPoints;
 
-            Vector3 lifted = center + Vector3.up * 0.1f;
+            Vector3 lifted = VMath.V(center.x, center.y + 0.1f, center.z);
             for (int i = 0; i < RingPoints; i++)
             {
-                float angle = i * (2f * Mathf.PI / RingPoints);
-                _ring.SetPosition(i, lifted + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius);
+                float angle = i * (2f * MathF.PI / RingPoints);
+                _ring.SetPosition(i, VMath.V(lifted.x + MathF.Cos(angle) * radius, lifted.y, lifted.z + MathF.Sin(angle) * radius));
             }
-            _ring.enabled = true;
         }
 
-        // Walks the grenade forward until it hits something or drops a long way below the muzzle.
+        /// <summary>Where a grenade leaving along the barrel now would hit.</summary>
+        public static Vector3 PredictImpact(Vector3 muzzle, Vector3 barrel, float speed)
+        {
+            Simulate(muzzle, VMath.Mul(barrel, speed));
+            return Points[Points.Count - 1];
+        }
+
+        // Walks the round forward until it hits something or drops a long way below the muzzle.
         private static void Simulate(Vector3 origin, Vector3 velocity)
         {
             Points.Clear();
             Points.Add(origin);
-            _landingNormal = Vector3.up;
+            _landingNormal = VMath.V(0f, 1f, 0f);
             _landed = false;
 
             Vector3 position = origin;
@@ -259,7 +304,7 @@ namespace TurretTweaks
                 // Skip the turret itself, then check once per CheckLength of path.
                 if (!clear)
                 {
-                    if ((position - origin).sqrMagnitude > IgnoreCollisionsWithin * IgnoreCollisionsWithin)
+                    if (VMath.SqrLength(VMath.Sub(position, origin)) > IgnoreCollisionsWithin * IgnoreCollisionsWithin)
                     {
                         clear = true;
                         lastChecked = position;
@@ -267,7 +312,7 @@ namespace TurretTweaks
                     continue;
                 }
 
-                if ((position - lastChecked).sqrMagnitude < CheckLength * CheckLength)
+                if (VMath.SqrLength(VMath.Sub(position, lastChecked)) < CheckLength * CheckLength)
                     continue;
 
                 RaycastHit hit;
@@ -282,28 +327,26 @@ namespace TurretTweaks
             }
         }
 
-        // Bows the path away from the straight start-to-landing line. The two ends do not move.
-        private static void Stretch(float factor)
+        // Every point near the muzzle, where the line tapers and fades in, then one in three. Each point handed to
+        // the line renderer is a call into the game.
+        private static void Draw()
         {
-            if (factor <= 1.001f || Points.Count < 3)
-                return;
+            int last = Points.Count - 1;
+            int count = 0;
+            for (int i = 0; i < last; i += i < DensePoints ? 1 : 3)
+                count++;
 
-            Vector3 start = Points[0];
-            Vector3 chord = Points[Points.Count - 1] - start;
-            float length = chord.sqrMagnitude;
-            if (length < 1f)
-                return;
-
-            for (int i = 1; i < Points.Count - 1; i++)
-            {
-                float along = Mathf.Clamp01(Vector3.Dot(Points[i] - start, chord) / length);
-                Vector3 onChord = start + chord * along;
-                Points[i] = onChord + (Points[i] - onChord) * factor;
-            }
+            _arc.positionCount = count + 1;
+            int index = 0;
+            for (int i = 0; i < last; i += i < DensePoints ? 1 : 3)
+                _arc.SetPosition(index++, Points[i]);
+            _arc.SetPosition(index, Points[last]);
         }
 
         private static void Hide()
         {
+            _ringWanted = false;
+            _ringFade = 0f;
             if (_arc != null && _arc.enabled)
                 _arc.enabled = false;
             if (_ring != null && _ring.enabled)
@@ -321,11 +364,13 @@ namespace TurretTweaks
                 if (shader == null)
                     return;
                 _material = new Material(shader);
-                _material.color = new Color(1f, 1f, 1f, _presence);
+                // Otherwise the game unloads it on the next scene change.
+                _material.hideFlags = HideFlags.DontUnloadUnusedAsset;
+                _material.color = new Color { r = 1f, g = 1f, b = 1f, a = _presence };
             }
 
             var go = new GameObject(name);
-            Object.DontDestroyOnLoad(go);
+            UnityEngine.Object.DontDestroyOnLoad(go);
 
             line = go.AddComponent<LineRenderer>();
             line.sharedMaterial = _material;
